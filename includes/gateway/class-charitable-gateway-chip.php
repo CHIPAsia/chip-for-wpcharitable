@@ -25,6 +25,13 @@ if ( ! class_exists( 'Charitable_Gateway_Chip' ) ) {
 		const ID = 'chip';
 
 		/**
+		 * DuitNow QR group: legacy and modern identifiers are interchangeable.
+		 *
+		 * @var     array
+		 */
+		const DUITNOW_GROUP = array( 'duitnow_qr', 'dnqr' );
+
+		/**
 		 * Instantiate the gateway class, defining its key values.
 		 *
 		 * @access  public
@@ -188,6 +195,76 @@ if ( ! class_exists( 'Charitable_Gateway_Chip' ) ) {
 			];
 
 			return $keys;
+		}
+
+		/**
+		 * Resolve the configured payment_method_whitelist against the merchant's
+		 * actual /payment_methods/ response, with dnqr-priority for the DuitNow QR group.
+		 *
+		 * Steps:
+		 *   1. Group expansion: any dnqr-group member in the whitelist expands to the full group.
+		 *   2. Cache key: brand + currency + amount-bucket (round to 100-sen steps).
+		 *   3. Try cache. On miss, call /payment_methods/.
+		 *   4. Fallback: return expanded whitelist unchanged if the API fails.
+		 *   5. Intersect with available methods.
+		 *   6. Priority: dnqr wins when both are present.
+		 *   7. Build the final whitelist (original non-group entries + resolved group).
+		 *
+		 * @param array  $whitelist Configured payment_method_whitelist.
+		 * @param string $currency  Donation currency code (e.g. 'MYR').
+		 * @param int    $amount    Donation total in sen (e.g. 12345 = RM 123.45).
+		 * @param string $brand_id  CHIP brand id.
+		 * @return array            Final whitelist to send to CHIP.
+		 */
+		private function resolve_duitnow_methods( $whitelist, $currency, $amount, $brand_id ) {
+			$whitelist = array_values( (array) $whitelist );
+
+			// 1. Group expansion.
+			$has_group_member = count( array_intersect( $whitelist, self::DUITNOW_GROUP ) ) > 0;
+
+			// Short-circuit: a whitelist that does not intersect the dnqr group
+			// must be returned untouched (no API call, no group injection).
+			if ( ! $has_group_member ) {
+				return $whitelist;
+			}
+
+			$expanded = array_values( array_unique( array_merge( $whitelist, self::DUITNOW_GROUP ) ) );
+
+			// 2. Cache key: brand + currency + amount-bucket (round to 100-sen steps).
+			$cache_key = 'chip_pm_' . md5( $brand_id . '|' . $currency . '|' . intval( $amount / 100 ) );
+
+			// 3. Try cache. If hit, use it. If miss, call /payment_methods/.
+			$available = get_transient( $cache_key );
+			if ( false === $available ) {
+				$credentials = array(
+					$this->get_value( 'secret_key' ),
+					$brand_id
+				);
+				$chip       = new Chip_Charitable_API( $credentials );
+				$response   = $chip->payment_methods( $currency, $amount );
+
+				if ( ! is_array( $response ) || ! isset( $response['available_payment_methods'] ) ) {
+					// 4a. Fallback: return expanded whitelist unchanged.
+					return $expanded;
+				}
+
+				$available = $response['available_payment_methods'];
+				set_transient( $cache_key, $available, 30 * MINUTE_IN_SECONDS );
+			}
+
+			// 5. Intersect: keep only group members the merchant actually has.
+			$resolved_group = array_values( array_intersect( self::DUITNOW_GROUP, $available ) );
+
+			// 6. Priority: dnqr wins when both are present.
+			if ( in_array( 'dnqr', $resolved_group, true ) ) {
+				$resolved_group = array_values( array_diff( $resolved_group, array( 'duitnow_qr' ) ) );
+			}
+
+			// 7. Build final whitelist: original entries (with group members stripped) + resolved group.
+			$final = array_values( array_diff( $expanded, self::DUITNOW_GROUP ) );
+			$final = array_merge( $final, $resolved_group );
+
+			return $final;
 		}
 
 		/**
@@ -362,7 +439,12 @@ if ( ! class_exists( 'Charitable_Gateway_Chip' ) ) {
 				$payment_method_whitelist = $chip_option['payment_method_whitelist'];
 
 				if ( ! empty( $payment_method_whitelist ) ) {
-					$purchase_params['payment_method_whitelist'] = $payment_method_whitelist;
+					$purchase_params['payment_method_whitelist'] = $this->resolve_duitnow_methods(
+						$payment_method_whitelist,
+						charitable_get_option( 'currency' ),
+						(int) round( $amount * 100 ),
+						$brand_id
+					);
 				}
 			}
 
