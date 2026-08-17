@@ -141,8 +141,9 @@ if ( ! class_exists( 'Charitable_Gateway_Chip' ) ) {
 					'razer_maybankqr' => __( 'Maybank QR', 'razer_maybankqr' ),
 					'shopee_pay' => __( 'ShopeePay', 'shopee_pay' ),
 					'razer_tng' => __( "Touch 'n Go", 'razer_tng' ),
-					'duitnow_qr' => __( 'DuitNow QR', 'duitnow_qr' ),
-				),
+				'duitnow_qr' => __( 'DuitNow QR', 'duitnow_qr' ),
+				'crypto_coin' => __( 'Crypto Coin', 'crypto_coin' ),
+			),
 			);
 
 			$settings['due_strict'] = array(
