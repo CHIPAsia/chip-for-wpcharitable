@@ -139,7 +139,7 @@ if ( ! class_exists( 'Charitable_Gateway_Chip' ) ) {
 					'razer_atome' => __( 'Razer Atome', 'razer_atome' ),
 					'razer_grabpay' => __( 'Razer GrabPay', 'razer_grabpay' ),
 					'razer_maybankqr' => __( 'Razer MaybankQR', 'razer_maybankqr' ),
-					'razer_shopeepay' => __( 'ShopeePay', 'razer_shopeepay' ),
+					'shopee_pay' => __( 'ShopeePay', 'shopee_pay' ),
 					'razer_tng' => __( 'Razer TnG', 'razer_tng' ),
 					'duitnow_qr' => __( 'DuitNow QR', 'duitnow_qr' ),
 				),
@@ -477,6 +477,20 @@ if ( ! class_exists( 'Charitable_Gateway_Chip' ) ) {
 			// Set payment method whitelist
 			if ( isset( $chip_option['payment_method_whitelist'] ) ) {
 				$payment_method_whitelist = $chip_option['payment_method_whitelist'];
+
+				// In-memory migration: legacy 'razer_shopeepay' -> modern 'shopee_pay'.
+				// Backward-compatible so existing merchant configs keep working without
+				// a manual re-save. DuitNow QR is intentionally left untouched.
+				if ( is_array( $payment_method_whitelist ) ) {
+					if ( in_array( 'razer_shopeepay', $payment_method_whitelist, true ) && ! in_array( 'shopee_pay', $payment_method_whitelist, true ) ) {
+						$payment_method_whitelist = array_map(
+							function ( $method ) {
+								return 'razer_shopeepay' === $method ? 'shopee_pay' : $method;
+							},
+							$payment_method_whitelist
+						);
+					}
+				}
 
 				if ( ! empty( $payment_method_whitelist ) ) {
 					$purchase_params['payment_method_whitelist'] = $this->resolve_duitnow_methods(
