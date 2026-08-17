@@ -25,6 +25,20 @@ if ( ! class_exists( 'Charitable_Gateway_Chip' ) ) {
 		const ID = 'chip';
 
 		/**
+		 * DuitNow QR group: legacy and modern identifiers are interchangeable.
+		 *
+		 * @var     array
+		 */
+		const DUITNOW_GROUP = array( 'duitnow_qr', 'dnqr' );
+
+		/**
+		 * ShopeePay group: legacy Razer and modern identifiers are interchangeable.
+		 *
+		 * @var     array
+		 */
+		const SHOPEE_GROUP = array( 'razer_shopeepay', 'shopee_pay' );
+
+		/**
 		 * Instantiate the gateway class, defining its key values.
 		 *
 		 * @access  public
@@ -122,13 +136,14 @@ if ( ! class_exists( 'Charitable_Gateway_Chip' ) ) {
 					'mastercard' => __( 'Mastercard', 'mastercard' ),
 					'maestro' => __( 'Maestro', 'maestro' ),
 					'visa' => __( 'Visa', 'visa' ),
-					'razer_atome' => __( 'Razer Atome', 'razer_atome' ),
-					'razer_grabpay' => __( 'Razer GrabPay', 'razer_grabpay' ),
-					'razer_maybankqr' => __( 'Razer MaybankQR', 'razer_maybankqr' ),
-					'razer_shopeepay' => __( 'Razer ShopeePay', 'razer_shopeepay' ),
-					'razer_tng' => __( 'Razer TnG', 'razer_tng' ),
-					'duitnow_qr' => __( 'DuitNow QR', 'duitnow_qr' ),
-				),
+					'razer_atome' => __( 'Atome', 'razer_atome' ),
+					'razer_grabpay' => __( 'GrabPay', 'razer_grabpay' ),
+					'razer_maybankqr' => __( 'Maybank QR', 'razer_maybankqr' ),
+					'shopee_pay' => __( 'ShopeePay', 'shopee_pay' ),
+					'razer_tng' => __( "Touch 'n Go", 'razer_tng' ),
+				'duitnow_qr' => __( 'DuitNow QR', 'duitnow_qr' ),
+				'crypto_coin' => __( 'Crypto Coin', 'crypto_coin' ),
+			),
 			);
 
 			$settings['due_strict'] = array(
@@ -188,6 +203,109 @@ if ( ! class_exists( 'Charitable_Gateway_Chip' ) ) {
 			];
 
 			return $keys;
+		}
+
+		/**
+		 * Resolve the configured payment_method_whitelist against the merchant's
+		 * actual /payment_methods/ response, resolving both the DuitNow QR and
+		 * ShopeePay groups with a single API call and a single cached response.
+		 *
+		 * Steps:
+		 *   1. Group detection: any group member in the whitelist activates that group.
+		 *   2. Short-circuit: if no configured group is active, return untouched (no API call).
+		 *   3. Cache key: brand + currency + amount-bucket (round to 100-sen steps).
+		 *   4. Try cache. On miss, call /payment_methods/ once.
+		 *   5. Fallback: return expanded whitelist unchanged if the API fails.
+		 *   6. Resolve each group against available methods (preferred member wins).
+		 *   7. Build the final whitelist (original non-group entries + resolved groups).
+		 *
+		 * @param array  $whitelist Configured payment_method_whitelist.
+		 * @param string $currency  Donation currency code (e.g. 'MYR').
+		 * @param int    $amount    Donation total in sen (e.g. 12345 = RM 123.45).
+		 * @param string $brand_id  CHIP brand id.
+		 * @return array            Final whitelist to send to CHIP.
+		 */
+		private function resolve_duitnow_methods( $whitelist, $currency, $amount, $brand_id ) {
+			$whitelist = array_values( (array) $whitelist );
+
+			// 1. Configurable groups: members that are interchangeable, with a preferred member.
+			$groups = array(
+				'dnqr' => array(
+					'members'   => self::DUITNOW_GROUP,
+					'preferred' => 'dnqr',
+					'drop'      => array( 'duitnow_qr' ),
+				),
+				'shopee_pay' => array(
+					'members'   => self::SHOPEE_GROUP,
+					'preferred' => 'shopee_pay',
+					'drop'      => array( 'razer_shopeepay' ),
+				),
+			);
+
+			// 2. Detect which groups are actually configured in the whitelist.
+			$active_groups = array();
+			foreach ( $groups as $group_key => $group ) {
+				if ( count( array_intersect( $whitelist, $group['members'] ) ) > 0 ) {
+					$active_groups[ $group_key ] = $group;
+				}
+			}
+
+			// Short-circuit: a whitelist that does not intersect any group
+			// must be returned untouched (no API call, no group injection).
+			if ( empty( $active_groups ) ) {
+				return $whitelist;
+			}
+
+			// 3. Expand: merge all active group members into the whitelist.
+			$expanded = $whitelist;
+			foreach ( $active_groups as $group ) {
+				$expanded = array_merge( $expanded, $group['members'] );
+			}
+			$expanded = array_values( array_unique( $expanded ) );
+
+			// 4. Cache key: brand + currency + amount-bucket (round to 100-sen steps).
+			$cache_key = 'chip_pm_' . md5( $brand_id . '|' . $currency . '|' . intval( $amount / 100 ) );
+
+			// 5. Try cache. If hit, use it. If miss, call /payment_methods/ once.
+			$available = get_transient( $cache_key );
+			if ( false === $available ) {
+				$credentials = array(
+					$this->get_value( 'secret_key' ),
+					$brand_id
+				);
+				$chip       = new Chip_Charitable_API( $credentials );
+				$response   = $chip->payment_methods( $currency, $amount );
+
+				if ( ! is_array( $response ) || ! isset( $response['available_payment_methods'] ) ) {
+					// 6a. Fallback: return expanded whitelist unchanged.
+					return $expanded;
+				}
+
+				$available = $response['available_payment_methods'];
+				set_transient( $cache_key, $available, 30 * MINUTE_IN_SECONDS );
+			}
+
+			// 6. Resolve each active group against the merchant's available methods.
+			$resolved = array();
+			foreach ( $active_groups as $group ) {
+				$present = array_values( array_intersect( $group['members'], $available ) );
+
+				// Preferred member wins when the merchant supports it.
+				if ( in_array( $group['preferred'], $present, true ) ) {
+					$present = array_values( array_diff( $present, $group['drop'] ) );
+				}
+
+				$resolved = array_merge( $resolved, $present );
+			}
+
+			// 7. Build final whitelist: original entries (with group members stripped) + resolved groups.
+			$final = $whitelist;
+			foreach ( $active_groups as $group ) {
+				$final = array_values( array_diff( $final, $group['members'] ) );
+			}
+			$final = array_merge( $final, $resolved );
+
+			return $final;
 		}
 
 		/**
@@ -361,8 +479,27 @@ if ( ! class_exists( 'Charitable_Gateway_Chip' ) ) {
 			if ( isset( $chip_option['payment_method_whitelist'] ) ) {
 				$payment_method_whitelist = $chip_option['payment_method_whitelist'];
 
+				// In-memory migration: legacy 'razer_shopeepay' -> modern 'shopee_pay'.
+				// Backward-compatible so existing merchant configs keep working without
+				// a manual re-save. DuitNow QR is intentionally left untouched.
+				if ( is_array( $payment_method_whitelist ) ) {
+					if ( in_array( 'razer_shopeepay', $payment_method_whitelist, true ) && ! in_array( 'shopee_pay', $payment_method_whitelist, true ) ) {
+						$payment_method_whitelist = array_map(
+							function ( $method ) {
+								return 'razer_shopeepay' === $method ? 'shopee_pay' : $method;
+							},
+							$payment_method_whitelist
+						);
+					}
+				}
+
 				if ( ! empty( $payment_method_whitelist ) ) {
-					$purchase_params['payment_method_whitelist'] = $payment_method_whitelist;
+					$purchase_params['payment_method_whitelist'] = $this->resolve_duitnow_methods(
+						$payment_method_whitelist,
+						charitable_get_option( 'currency' ),
+						(int) round( $amount * 100 ),
+						$brand_id
+					);
 				}
 			}
 
