@@ -32,7 +32,7 @@ class Chip_Charitable_API {
 		return $this->call( 'POST', "/purchases/{$payment_id}/charge/", $params );
 	}
 
-	public function payment_methods( $currency, $amount = 200 ) {
+	public function payment_methods( $currency, $amount = 1000 ) {
 		return $this->call(
 			'GET',
 			"/payment_methods/?brand_id={$this->brand_id}&currency={$currency}&amount={$amount}"
@@ -42,7 +42,7 @@ class Chip_Charitable_API {
 	public function payment_recurring_methods( $currency ) {
 		return $this->call(
 			'GET',
-			"/payment_methods/?brand_id={$this->brand_id}&currency={$currency}&amount=200&recurring=true"
+			"/payment_methods/?brand_id={$this->brand_id}&currency={$currency}&amount=1000&recurring=true"
 		);
 	}
 
