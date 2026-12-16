@@ -3,7 +3,7 @@ Contributors: chipasia
 Tags: chip
 Requires at least: 4.7
 Tested up to: 6.7
-Stable tag: 1.0.0
+Stable tag: 1.0.1
 Requires PHP: 7.1
 License: GPLv3
 License URI: http://www.gnu.org/licenses/gpl-3.0.html
@@ -25,6 +25,14 @@ This plugin will enable your Charitable site to be integrated with CHIP as per d
 == Screenshots ==
 
 == Changelog ==
+
+= 1.0.1 - 2026-12-16 =
+* Added - DuitNow QR (`duitnow_qr` / `dnqr`) support.
+* Added - ShopeePay (`shopee_pay`) support, with an in-memory migration from `razer_shopeepay`.
+* Added - `crypto_coin` added to the payment method whitelist options.
+* Changed - Dropped the "Razer" prefix from payment method labels.
+* Fixed - Payment method availability checks now use the order amount (default RM10).
+* Security - Gateway API requests now verify the TLS certificate of the remote host.
 
 = 1.0.0 2024-11-19 =
 * Added - Initial release
