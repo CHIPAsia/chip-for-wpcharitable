@@ -9,7 +9,7 @@ if ( ! class_exists( 'Charitable_Gateway_Chip_Callback_Listener' ) ) {
 
 			// Check if chip_charitable_id is set
 			if ( isset( $_GET[ self::QUERY_CC_ID ] ) ) {
-				$donation = new Charitable_Donation( $_GET[ self::QUERY_CC_ID ] );
+				$donation = new Charitable_Donation( absint( wp_unslash( $_GET[ self::QUERY_CC_ID ] ) ) );
 
 				// Check if donation exist
 				if ( is_null( $donation->donation_id ) ) {
@@ -23,8 +23,10 @@ if ( ! class_exists( 'Charitable_Gateway_Chip_Callback_Listener' ) ) {
 
 				// The response ?donation_receipt=1&donation_id=240&donation_key=58a0989046bdeebded682090a9**
 				// donation_key exist and verify
-				if ( isset( $_GET['donation_key'] ) ) {
-					if ( $donation->get_donation_key() != $_GET[ self::QUERY_DONATION_KEY ] ) {
+				if ( isset( $_GET[ self::QUERY_DONATION_KEY ] ) ) {
+					$donation_key = sanitize_text_field( wp_unslash( $_GET[ self::QUERY_DONATION_KEY ] ) );
+
+					if ( ! hash_equals( (string) $donation->get_donation_key(), $donation_key ) ) {
 						return;
 					}
 				}
@@ -94,8 +96,22 @@ if ( ! class_exists( 'Charitable_Gateway_Chip_Callback_Listener' ) ) {
 				return;
 			}
 
+			if ( ! is_array( $purchase ) || ! isset( $purchase['status'], $purchase['reference'], $purchase['id'], $purchase['purchase']['total'] ) ) {
+				return;
+			}
+
+			// The signed purchase must belong to this donation: reference, transaction id, and amount.
+			$stored_transaction_id = (string) $donation->get_gateway_transaction_id();
+
+			if ( (int) $purchase['reference'] !== (int) $donation->ID
+				|| '' === $stored_transaction_id
+				|| ! hash_equals( $stored_transaction_id, (string) $purchase['id'] )
+				|| (int) $purchase['purchase']['total'] !== (int) round( $donation->get_total_donation_amount() * 100 ) ) {
+				return;
+			}
+
 			// If purchase status is paid
-			if ( $purchase['status'] == 'paid' ) {
+			if ( 'paid' === $purchase['status'] ) {
 				// Update order status
 				$this->update_order_status( $donation_id, $purchase );
 			}
@@ -106,7 +122,7 @@ if ( ! class_exists( 'Charitable_Gateway_Chip_Callback_Listener' ) ) {
 
 			// $gateway = new Charitable_Gateway_Chip();
 			// $keys = $gateway->get_keys();
-			$payment_method = $purchase['transaction_data']['payment_method'];
+			$payment_method = isset( $purchase['transaction_data']['payment_method'] ) ? sanitize_text_field( (string) $purchase['transaction_data']['payment_method'] ) : '';
 			$transaction_id = $purchase['id'];
 
 			// Update donation log

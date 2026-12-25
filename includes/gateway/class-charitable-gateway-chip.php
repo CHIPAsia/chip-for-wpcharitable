@@ -335,6 +335,11 @@ if ( ! class_exists( 'Charitable_Gateway_Chip' ) ) {
 		 */
 		public static function process_donation( $content, Charitable_Donation $donation ) {
 
+			// Only the donor's own session (or a verified donor account) may start payment for this donation.
+			if ( method_exists( $donation, 'is_from_current_user' ) && ! $donation->is_from_current_user() ) {
+				return $content;
+			}
+
 			// new Charitable_Gateway_Chip
 			$gateway = new Charitable_Gateway_Chip();
 
@@ -592,8 +597,14 @@ if ( ! class_exists( 'Charitable_Gateway_Chip' ) ) {
 				return;
 			}
 
+			// Require the per-donation key before any API lookup, log write, or status change.
+			$donation_key = isset( $_REQUEST['donation_key'] ) ? sanitize_text_field( wp_unslash( $_REQUEST['donation_key'] ) ) : '';
+
+			if ( ! hash_equals( (string) $donation->get_donation_key(), $donation_key ) ) {
+				return;
+			}
+
 			// Set the variables
-			$donation_key = $_REQUEST['donation_key'];
 			$transaction_id = $donation->get_gateway_transaction_id();
 
 			// Check if empty
@@ -618,7 +629,7 @@ if ( ! class_exists( 'Charitable_Gateway_Chip' ) ) {
 				$payment_method = $response['transaction_data']['payment_method'];
 
 				// Check if donation_id from reference same
-				if ( $donation_id != $donation->ID ) {
+				if ( (int) $donation_id !== (int) $donation->ID ) {
 					return;
 				}
 
@@ -647,32 +658,9 @@ if ( ! class_exists( 'Charitable_Gateway_Chip' ) ) {
 
 				// Check if donation response is paid
 				if ( $response['status'] == 'paid' ) {
-					// Verify for donation_key
-					if ( $donation_key != $donation->get_donation_key() ) {
-
-						// Set donation to failed
-						$message = sprintf(
-							__(
-								'The donation key in the response does not match the donation. Response data: %s',
-								'chip-for-wpcharitable'
-							),
-							json_encode( $_REQUEST )
-						);
-						self::update_donation_log( $donation, $message );
-						$donation->update_status( 'charitable-failed' );
-						return;
-					}
-
 					// Verify the amount of donation with API
-					if ( $amount != ( $donation->get_total_donation_amount() * 100 ) ) {
-
-						$message = sprintf(
-							__(
-								'The amount in the response does not match the expected donation amount. Response data: %s',
-								'chip-for-wpcharitable'
-							),
-							json_encode( $_REQUEST )
-						);
+					if ( (int) $amount !== (int) round( $donation->get_total_donation_amount() * 100 ) ) {
+						$message = __( 'The amount in the response does not match the expected donation amount.', 'chip-for-wpcharitable' );
 						self::update_donation_log( $donation, $message );
 						$donation->update_status( 'charitable-failed' );
 						return;
@@ -708,12 +696,13 @@ if ( ! class_exists( 'Charitable_Gateway_Chip' ) ) {
 					die( __( $message, 'charitable' ) );
 				}
 			} else {
-				$message = sprintf(
+				$response_data = wp_json_encode( $response );
+				$message       = sprintf(
 					__(
 						'Error. Response data: %s',
 						'chip-for-wpcharitable'
 					),
-					json_encode( $_REQUEST )
+					is_string( $response_data ) ? sanitize_text_field( $response_data ) : ''
 				);
 				self::update_donation_log( $donation, $message );
 				$donation->update_status( 'charitable-failed' );
