@@ -111,7 +111,7 @@ if ( ! class_exists( 'Charitable_Gateway_Chip' ) ) {
 			);
 
 			$settings['secret_key'] = array(
-				'type' => 'text',
+				'type' => 'password',
 				'title' => __( 'Secret Key', 'chip-for-wpcharitable' ),
 				'priority' => 6,
 				'help' => 'Enter your CHIP Secret Key. Get this key from Developer >> Keys',
@@ -317,16 +317,48 @@ if ( ! class_exists( 'Charitable_Gateway_Chip' ) ) {
 		 * @static
 		 * @since   1.0.0
 		 */
-		public static function redirect_to_processing_legacy( $donation_id ) {
-			wp_safe_redirect(
-				charitable_get_permalink(
-					'donation_processing_page',
-					array(
-						'donation_id' => $donation_id
-					)
+		public static function redirect_to_processing( $result, $donation_id ) {
+			$url      = charitable_get_permalink(
+				'donation_processing_page',
+				array(
+					'donation_id' => $donation_id,
 				)
 			);
+			$donation = charitable_get_donation( $donation_id );
 
+			if ( $donation ) {
+				$url = add_query_arg( 'donation_key', $donation->get_donation_key(), $url );
+			}
+
+			return array(
+				'safe'     => true,
+				'redirect' => $url,
+			);
+		}
+
+		/**
+		 * Process the donation with CHIP.
+		 *
+		 * @param   Charitable_Donation $donation
+		 * @return  void
+		 * @access  public
+		 * @static
+		 * @since   1.0.0
+		 */
+		public static function redirect_to_processing_legacy( $donation_id ) {
+			$url      = charitable_get_permalink(
+				'donation_processing_page',
+				array(
+					'donation_id' => $donation_id,
+				)
+			);
+			$donation = charitable_get_donation( $donation_id );
+
+			if ( $donation ) {
+				$url = add_query_arg( 'donation_key', $donation->get_donation_key(), $url );
+			}
+
+			wp_safe_redirect( $url );
 			exit();
 		}
 
@@ -335,8 +367,13 @@ if ( ! class_exists( 'Charitable_Gateway_Chip' ) ) {
 		 */
 		public static function process_donation( $content, Charitable_Donation $donation ) {
 
-			// Only the donor's own session (or a verified donor account) may start payment for this donation.
-			if ( method_exists( $donation, 'is_from_current_user' ) && ! $donation->is_from_current_user() ) {
+			$is_current_user = method_exists( $donation, 'is_from_current_user' ) && $donation->is_from_current_user();
+			$has_valid_key   = isset( $_REQUEST['donation_key'] )
+				&& is_string( $_REQUEST['donation_key'] )
+				&& hash_equals( (string) $donation->get_donation_key(), sanitize_text_field( wp_unslash( $_REQUEST['donation_key'] ) ) );
+
+			// Only the donor's own session, a verified donor account, or the per-donation token may start payment.
+			if ( ! $is_current_user && ! $has_valid_key ) {
 				return $content;
 			}
 
@@ -426,21 +463,7 @@ if ( ! class_exists( 'Charitable_Gateway_Chip' ) ) {
 				$purchase_send_receipt = false;
 			}
 
-			// Email fallback
-			// if (empty($email)) {
-			//     // Check email fallback
-			//     if (isset(charitable_get_option('gateways_chip')['email_fallback'])) {
-			//         $email = charitable_get_option('gateways_chip')['email_fallback'];
-			//     }
-			// } else {
-			//     $message = sprintf(
-			//         __(
-			//             'Error caused by empty email . Response data: %s',
-			//             'chip-for-wpcharitable'), json_encode($_REQUEST));
-			//     self::update_donation_log($donation, $message);
-			//     $donation->update_status('charitable-failed');
-			// }
-
+			// Email fallback: see the charitable_gateway_chip_create_purchase_params filter for customization.
 
 			// Set Params
 			$purchase_params = array(
@@ -536,8 +559,8 @@ if ( ! class_exists( 'Charitable_Gateway_Chip' ) ) {
 				// Set test mode status
 				update_post_meta( $donation->ID, 'test_mode', $response['is_test'] );
 
-				// Update donation log 
-				self::update_donation_log( $donation, "Checkout Link: " . print_r( $response['checkout_url'], true ) );
+				// Update donation log
+				self::update_donation_log( $donation, 'Checkout Link: ' . sanitize_text_field( (string) $response['checkout_url'] ) );
 			} else {
 				$method_data['errors'] = $response;
 			}
@@ -597,10 +620,20 @@ if ( ! class_exists( 'Charitable_Gateway_Chip' ) ) {
 				return;
 			}
 
-			// Require the per-donation key before any API lookup, log write, or status change.
-			$donation_key = isset( $_REQUEST['donation_key'] ) ? sanitize_text_field( wp_unslash( $_REQUEST['donation_key'] ) ) : '';
+			// Require the per-donation key, or a current donor session, before any API lookup, log write, or status change.
+			$has_request_key = isset( $_REQUEST['donation_key'] );
 
-			if ( ! hash_equals( (string) $donation->get_donation_key(), $donation_key ) ) {
+			if ( $has_request_key ) {
+				if ( ! is_string( $_REQUEST['donation_key'] ) ) {
+					return;
+				}
+
+				$donation_key = sanitize_text_field( wp_unslash( $_REQUEST['donation_key'] ) );
+
+				if ( ! hash_equals( (string) $donation->get_donation_key(), $donation_key ) ) {
+					return;
+				}
+			} elseif ( ! ( method_exists( $donation, 'is_from_current_user' ) && $donation->is_from_current_user() ) ) {
 				return;
 			}
 
@@ -617,19 +650,34 @@ if ( ! class_exists( 'Charitable_Gateway_Chip' ) ) {
 			);
 
 			// CHIP API (Checking for transaction status)
-			$gateway = new Charitable_Gateway_Chip();
 			$chip = new Chip_Charitable_API( $credentials );
 			$response = $chip->get_payment( $transaction_id );    // check if transaction_id exist
 
 			// Check if CHIP transaction is paid
 			if ( isset( $response['id'] ) ) {
+				if ( ! isset( $response['reference'], $response['purchase']['total'], $response['status'] ) ) {
+					return;
+				}
+
 				// Check if donation ID same
 				$donation_id = $response['reference'];
 				$amount = $response['purchase']['total'];
-				$payment_method = $response['transaction_data']['payment_method'];
+				$payment_method = isset( $response['transaction_data']['payment_method'] )
+					? sanitize_text_field( (string) $response['transaction_data']['payment_method'] )
+					: '';
 
 				// Check if donation_id from reference same
-				if ( (int) $donation_id !== (int) $donation->ID ) {
+				if ( (string) $donation_id !== (string) $donation->ID ) {
+					return;
+				}
+
+				if ( isset( $response['purchase']['currency'] ) && (string) $response['purchase']['currency'] !== (string) charitable_get_option( 'currency' ) ) {
+					return;
+				}
+
+				$stored_test_mode = get_post_meta( $donation->ID, 'test_mode', true );
+
+				if ( isset( $response['is_test'] ) && '' !== $stored_test_mode && (bool) $response['is_test'] !== (bool) $stored_test_mode ) {
 					return;
 				}
 
@@ -657,7 +705,7 @@ if ( ! class_exists( 'Charitable_Gateway_Chip' ) ) {
 				}
 
 				// Check if donation response is paid
-				if ( $response['status'] == 'paid' ) {
+				if ( 'paid' === (string) $response['status'] ) {
 					// Verify the amount of donation with API
 					if ( (int) $amount !== (int) round( $donation->get_total_donation_amount() * 100 ) ) {
 						$message = __( 'The amount in the response does not match the expected donation amount.', 'chip-for-wpcharitable' );
@@ -669,7 +717,7 @@ if ( ! class_exists( 'Charitable_Gateway_Chip' ) ) {
 					// Donation status is paid
 					$message = sprintf(
 						__( 'CHIP Transaction ID: %s and Payment Method: %s', 'chip-for-wpcharitable' ),
-						$transaction_id,
+						sanitize_text_field( (string) $transaction_id ),
 						$payment_method
 					);
 					self::update_donation_log( $donation, $message );
@@ -679,21 +727,18 @@ if ( ! class_exists( 'Charitable_Gateway_Chip' ) ) {
 
 					return;
 				} else {
-					$message = sprintf(
-						__(
-							'Unfortunately, your donation was declined by our payment gateway.
-                            <br><b>Donation Number:</b> %s
-                            <br><b>Transaction ID:</b> %s',
-							'chip-for-wpcharitable'
-						),
-						$donation->ID,
-						$transaction_id,
+					$payment_status = isset( $response['status'] ) ? sanitize_text_field( (string) $response['status'] ) : '';
+					$message        = sprintf(
+						__( 'CHIP payment status: %s', 'chip-for-wpcharitable' ),
+						$payment_status
 					);
 					self::update_donation_log( $donation, $message );
-					$donation->update_status( 'charitable-failed' );
 
-					$message .= "<br><br><a href=" . $gateway->getCancelURL( $donation ) . ">Go Back</a></div>";
-					die( __( $message, 'charitable' ) );
+					if ( in_array( $payment_status, array( 'failed', 'cancelled' ), true ) ) {
+						$donation->update_status( 'charitable-failed' );
+					}
+
+					return;
 				}
 			} else {
 				$response_data = wp_json_encode( $response );

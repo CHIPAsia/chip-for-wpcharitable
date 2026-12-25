@@ -24,6 +24,10 @@ if ( ! class_exists( 'Charitable_Gateway_Chip_Callback_Listener' ) ) {
 				// The response ?donation_receipt=1&donation_id=240&donation_key=58a0989046bdeebded682090a9**
 				// donation_key exist and verify
 				if ( isset( $_GET[ self::QUERY_DONATION_KEY ] ) ) {
+					if ( ! is_string( $_GET[ self::QUERY_DONATION_KEY ] ) ) {
+						return;
+					}
+
 					$donation_key = sanitize_text_field( wp_unslash( $_GET[ self::QUERY_DONATION_KEY ] ) );
 
 					if ( ! hash_equals( (string) $donation->get_donation_key(), $donation_key ) ) {
@@ -100,13 +104,16 @@ if ( ! class_exists( 'Charitable_Gateway_Chip_Callback_Listener' ) ) {
 				return;
 			}
 
-			// The signed purchase must belong to this donation: reference, transaction id, and amount.
+			// The signed purchase must belong to this donation: reference, transaction id, amount, currency, and mode.
 			$stored_transaction_id = (string) $donation->get_gateway_transaction_id();
+			$stored_test_mode      = get_post_meta( $donation->ID, 'test_mode', true );
 
-			if ( (int) $purchase['reference'] !== (int) $donation->ID
+			if ( (string) $purchase['reference'] !== (string) $donation->ID
 				|| '' === $stored_transaction_id
 				|| ! hash_equals( $stored_transaction_id, (string) $purchase['id'] )
-				|| (int) $purchase['purchase']['total'] !== (int) round( $donation->get_total_donation_amount() * 100 ) ) {
+				|| (int) $purchase['purchase']['total'] !== (int) round( $donation->get_total_donation_amount() * 100 )
+				|| ( isset( $purchase['purchase']['currency'] ) && (string) $purchase['purchase']['currency'] !== (string) charitable_get_option( 'currency' ) )
+				|| ( isset( $purchase['is_test'] ) && '' !== $stored_test_mode && (bool) $purchase['is_test'] !== (bool) $stored_test_mode ) ) {
 				return;
 			}
 
@@ -123,7 +130,7 @@ if ( ! class_exists( 'Charitable_Gateway_Chip_Callback_Listener' ) ) {
 			// $gateway = new Charitable_Gateway_Chip();
 			// $keys = $gateway->get_keys();
 			$payment_method = isset( $purchase['transaction_data']['payment_method'] ) ? sanitize_text_field( (string) $purchase['transaction_data']['payment_method'] ) : '';
-			$transaction_id = $purchase['id'];
+			$transaction_id = sanitize_text_field( (string) $purchase['id'] );
 
 			// Update donation log
 			$message = sprintf(

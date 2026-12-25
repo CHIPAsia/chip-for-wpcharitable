@@ -6,13 +6,13 @@ CHIP for WP Charitable is a WordPress plugin that registers CHIP as a payment ga
 
 ## Principals
 - P1 Donor / unauthenticated visitor: controls donation form fields and can issue arbitrary public HTTP requests, including to the callback listener and receipt URL.
-- P2 CHIP payment gateway: controls signed webhook bodies and API responses after RSA signature verification; trusted for payment status, reference, and amount for the configured brand.
+- P2 CHIP payment gateway: controls signed webhook bodies verified with RSA signature verification; API responses are authenticated by TLS and the bearer secret key. Trusted for payment status, reference, and amount for the configured brand.
 - P3 WordPress site administrator / Charitable manager: configures the CHIP gateway settings and default gateway/currency through the admin UI.
 - P4 Other users on the same WordPress site (assumed): subscribers, editors, or other plugins; not trusted with the merchant secret key, donor data, or donation status.
 - P5 Repository contributor (assumed): changes code outside the deployed site; deployment controls are outside this repository.
 
 ## Assets
-- A1 CHIP secret key and gateway public key: disclosure allows creating or refunding CHIP payments against the merchant's account.
+- A1 CHIP secret key and gateway public key: disclosure of the secret key allows creating or refunding CHIP payments against the merchant's account; the public key verifies webhook signatures.
 - A2 Donation payment state: marking an unpaid donation completed can trigger fulfilment, receipts, or campaign totals.
 - A3 Donor personal data: names, emails, phone numbers, addresses, and donation notes.
 - A4 Charitable settings: gateway credentials, default gateway, currency, and payment-method whitelist.
@@ -38,9 +38,9 @@ CHIP for WP Charitable is a WordPress plugin that registers CHIP as a payment ga
 - reached by: P1, P3
 - input: Charitable donation form data, donor metadata, campaign data, gateway settings, request parameters, and filters.
 - invariants:
-  - I1 The gateway requires a MYR currency setting and configured brand ID and secret key before creating a CHIP purchase. Enforced: `includes/gateway/class-charitable-gateway-chip.php` `process_donation`, `createRequest`.
+  - I1 The gateway requires a MYR currency setting before creating a CHIP purchase; the stored brand ID and secret key are read when the purchase request is built. Enforced: `includes/gateway/class-charitable-gateway-chip.php` `process_donation`, `createRequest`.
   - I2 CHIP gateway settings include a stored public key refreshed when `charitable_settings` is updated with a brand ID and secret key. Enforced: `includes/class-charitable-chip.php` `store_public_key`.
-  - I3 Donation processing only starts a CHIP purchase for the current donor session or a verified donor account. Enforced: `process_donation`.
+  - I3 Donation processing only starts a CHIP purchase for the current donor session, a verified donor account, or a valid per-donation token. Enforced: `process_donation`, `redirect_to_processing`.
 - sinks: CHIP purchase creation, donation log, gateway transaction meta, browser redirect/form output, Charitable donation status.
 
 ### S2 Webhook callback listener and signature verification
@@ -51,7 +51,7 @@ CHIP for WP Charitable is a WordPress plugin that registers CHIP as a payment ga
   - I1 The callback requires a donation ID and matching donation key before entering the body-processing path, using a timing-safe comparison. Enforced: `Charitable_Gateway_Chip_Callback_Listener::__construct`, `listen`.
   - I2 A callback body must verify against the stored CHIP public key with RSA-SHA256 before the donation status is changed. Enforced: `Charitable_Gateway_Chip_Callback_Listener::listen`.
   - I3 The callback updates a donation to completed only when the verified CHIP purchase status is `paid` and the donation is not already completed. Enforced: `listen`, `update_order_status`.
-  - I4 The verified purchase must be bound to the donation: `reference` equals the donation ID, `id` equals the donation gateway transaction ID, and total equals the donation amount in cents. Enforced: `listen`.
+  - I4 The verified purchase must be bound to the donation: `reference` equals the donation ID, `id` equals the donation gateway transaction ID, total equals the donation amount in cents, and currency/test mode match when present. Enforced: `listen`.
 - sinks: donation status update, donation log, database advisory lock.
 
 ### S3 Receipt/return processing
@@ -76,4 +76,4 @@ CHIP for WP Charitable is a WordPress plugin that registers CHIP as a payment ga
 
 ## Global invariants
 - G1 Only a CHIP webhook that passes RSA verification, or a receipt path that verifies the CHIP payment response, may mark a donation completed. Enforced: `Charitable_Gateway_Chip_Callback_Listener::listen`, `Charitable_Gateway_Chip::process_response`.
-- G2 The merchant secret key travels only in the CHIP API Authorization header and is not rendered in administrator-facing plugin output. Enforced: `Chip_Charitable_API::call`, `request`.
+- G2 The merchant secret key is sent only in the CHIP API Authorization header and is not emitted in donation logs, receipts, or AJAX responses; Charitable renders the gateway settings field as a masked password input to administrators. Enforced: `Chip_Charitable_API::call`, `request`, `fields`.
