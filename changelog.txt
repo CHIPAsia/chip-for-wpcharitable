@@ -1,5 +1,13 @@
 == Changelog ==
 
+= 1.0.2 - 2026-12-25 =
+* Security - Require and verify the per-donation key before receipt status lookup or updates.
+* Security - Bind CHIP webhook and receipt payments to the donation by reference, transaction ID, amount, currency, and mode.
+* Security - Sanitize donation log values and remove raw request data from logs.
+* Security - Restrict donation processing to the donor's session, verified account, or valid per-donation token while preserving guest checkout without a session cookie.
+* Security - Render the gateway secret key as a masked password field and keep internal threat-model docs out of release archives.
+* Fixed - Non-paid receipt views no longer mark pending donations failed or duplicate status log entries.
+
 = 1.0.1 - 2026-12-16 =
 * Added - DuitNow QR (`duitnow_qr` / `dnqr`) support.
 * Added - ShopeePay (`shopee_pay`) support, with an in-memory migration from `razer_shopeepay`.
