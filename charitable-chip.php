@@ -5,7 +5,7 @@
  * Requires Plugins: charitable
  * Plugin URI: https://github.com/CHIPAsia/chip-for-wpcharitable
  * Description: CHIP - Digital Finance Platform
- * Version: 1.0.1
+ * Version: 1.0.2
  * Requires PHP: 7.1
  * Copyright: © 2024 CHIP
  * License: GNU General Public License v3.0

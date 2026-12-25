@@ -3,7 +3,7 @@ Contributors: chipasia
 Tags: chip
 Requires at least: 4.7
 Tested up to: 6.7
-Stable tag: 1.0.1
+Stable tag: 1.0.2
 Requires PHP: 7.1
 License: GPLv3
 License URI: http://www.gnu.org/licenses/gpl-3.0.html
@@ -25,6 +25,14 @@ This plugin will enable your Charitable site to be integrated with CHIP as per d
 == Screenshots ==
 
 == Changelog ==
+
+= 1.0.2 - 2026-12-25 =
+* Security - Require and verify the per-donation key before receipt status lookup or updates.
+* Security - Bind CHIP webhook and receipt payments to the donation by reference, transaction ID, amount, currency, and mode.
+* Security - Sanitize donation log values and remove raw request data from logs.
+* Security - Restrict donation processing to the donor's session, verified account, or valid per-donation token while preserving guest checkout without a session cookie.
+* Security - Render the gateway secret key as a masked password field and keep internal threat-model docs out of release archives.
+* Fixed - Non-paid receipt views no longer mark pending donations failed or duplicate status log entries.
 
 = 1.0.1 - 2026-12-16 =
 * Added - DuitNow QR (`duitnow_qr` / `dnqr`) support.
