@@ -677,7 +677,7 @@ if ( ! class_exists( 'Charitable_Gateway_Chip' ) ) {
 
 				$stored_test_mode = get_post_meta( $donation->ID, 'test_mode', true );
 
-				if ( isset( $response['is_test'] ) && '' !== $stored_test_mode && (bool) $response['is_test'] !== (bool) $stored_test_mode ) {
+				if ( isset( $response['is_test'] ) && (bool) $response['is_test'] !== (bool) $stored_test_mode ) {
 					return;
 				}
 
@@ -727,12 +727,17 @@ if ( ! class_exists( 'Charitable_Gateway_Chip' ) ) {
 
 					return;
 				} else {
-					$payment_status = isset( $response['status'] ) ? sanitize_text_field( (string) $response['status'] ) : '';
-					$message        = sprintf(
-						__( 'CHIP payment status: %s', 'chip-for-wpcharitable' ),
-						$payment_status
-					);
-					self::update_donation_log( $donation, $message );
+					$payment_status      = isset( $response['status'] ) ? sanitize_text_field( (string) $response['status'] ) : '';
+					$last_payment_status = get_post_meta( $donation->ID, '_chip_last_payment_status', true );
+
+					if ( $last_payment_status !== $payment_status ) {
+						$message = sprintf(
+							__( 'CHIP payment status: %s', 'chip-for-wpcharitable' ),
+							$payment_status
+						);
+						self::update_donation_log( $donation, $message );
+						update_post_meta( $donation->ID, '_chip_last_payment_status', $payment_status );
+					}
 
 					if ( in_array( $payment_status, array( 'failed', 'cancelled' ), true ) ) {
 						$donation->update_status( 'charitable-failed' );

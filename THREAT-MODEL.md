@@ -59,7 +59,7 @@ CHIP for WP Charitable is a WordPress plugin that registers CHIP as a payment ga
 - reached by: P1 (browser return to receipt page with query/form data), P2 (CHIP status API response)
 - input: receipt URL `donation_id`/`donation_key` request values, donation gateway transaction ID, stored settings, and CHIP payment response (`reference`, amount, status, payment method).
 - invariants:
-  - I1 The receipt path requires the supplied donation key to match the donation using a timing-safe comparison before any CHIP API lookup, log write, or status transition. Enforced: `Charitable_Gateway_Chip::process_response`.
+  - I1 The receipt path requires the supplied donation key to match the donation using a timing-safe comparison; when the key is absent it falls back to `is_from_current_user()`. Both checks run before any CHIP API lookup, log write, or status transition. Enforced: `Charitable_Gateway_Chip::process_response`.
   - I2 The receipt path checks that the CHIP response reference matches the donation and that the response amount matches the donation amount before completing it. Enforced: `process_response`.
   - I3 Completed donations return without repeating the completion transition. Enforced: `process_response`.
 - sinks: donation status update, donation log, receipt redirect, error output.
@@ -76,4 +76,4 @@ CHIP for WP Charitable is a WordPress plugin that registers CHIP as a payment ga
 
 ## Global invariants
 - G1 Only a CHIP webhook that passes RSA verification, or a receipt path that verifies the CHIP payment response, may mark a donation completed. Enforced: `Charitable_Gateway_Chip_Callback_Listener::listen`, `Charitable_Gateway_Chip::process_response`.
-- G2 The merchant secret key is sent only in the CHIP API Authorization header and is not emitted in donation logs, receipts, or AJAX responses; Charitable renders the gateway settings field as a masked password input to administrators. Enforced: `Chip_Charitable_API::call`, `request`, `fields`.
+- G2 The merchant secret key is sent only in the CHIP API Authorization header and is not emitted in donation logs, receipts, or AJAX responses; Charitable renders the gateway settings field as a masked password input to administrators. Enforced: `Chip_Charitable_API::call`, `request`, `Charitable_Gateway_Chip::gateway_settings`.

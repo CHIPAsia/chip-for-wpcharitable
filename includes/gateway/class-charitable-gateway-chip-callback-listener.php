@@ -113,7 +113,7 @@ if ( ! class_exists( 'Charitable_Gateway_Chip_Callback_Listener' ) ) {
 				|| ! hash_equals( $stored_transaction_id, (string) $purchase['id'] )
 				|| (int) $purchase['purchase']['total'] !== (int) round( $donation->get_total_donation_amount() * 100 )
 				|| ( isset( $purchase['purchase']['currency'] ) && (string) $purchase['purchase']['currency'] !== (string) charitable_get_option( 'currency' ) )
-				|| ( isset( $purchase['is_test'] ) && '' !== $stored_test_mode && (bool) $purchase['is_test'] !== (bool) $stored_test_mode ) ) {
+				|| ( isset( $purchase['is_test'] ) && (bool) $purchase['is_test'] !== (bool) $stored_test_mode ) ) {
 				return;
 			}
 
